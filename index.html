@@ -119,7 +119,7 @@ ul.plain{padding-left:18px;margin:6px 0}
  <div class="ctl"><button id="pReset">Скинути до вихідних даних</button></div>
  <div class="ctl live"><b>Жива генерація інсайту (Groq)</b>
   <label>Ключ Groq API<input id="gKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"></label>
-  <label>Модель<select id="gModel"><option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option><option value="llama-3.1-8b-instant">llama-3.1-8b-instant (швидша)</option></select></label>
+  <label>Модель<select id="gModel"><option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option></select></label>
   <label class="chk"><input id="gRemember" type="checkbox"> Запам'ятати ключ у цьому браузері</label>
   <small id="gSt" class="ex">Ключ використовується кнопкою «Побачити інсайт». Він іде лише в api.groq.com і нікуди більше.</small>
  </div>
@@ -267,7 +267,7 @@ async function goLive(){
    body:JSON.stringify({model,temperature:0.2,max_tokens:600,response_format:{type:"json_object"},
     messages:[{role:"system",content:SYS},{role:"user",content:JSON.stringify(input)}]})});
   const body=await res.json().catch(()=>null);
-  if(!res.ok){const m=body&&body.error&&body.error.message||res.statusText;throw new Error(res.status===401?"ключ недійсний (401)":res.status===429?"перевищено ліміт запитів Groq (429), спробуйте за хвилину":`помилка ${res.status}: ${m}`)}
+  if(!res.ok){const m=body&&body.error&&body.error.message||res.statusText;throw new Error(res.status===401?"ключ недійсний (401)":res.status===429?"перевищено ліміт запитів Groq (429), спробуйте за хвилину":res.status===404?`модель ${model} недоступна для вашого ключа — оберіть іншу в технічній панелі`:`помилка ${res.status}: ${m}`)}
   const raw=body.choices&&body.choices[0]&&body.choices[0].message&&body.choices[0].message.content||"";
   let out=null;try{out=JSON.parse(raw.trim().replace(/^```(?:json)?\s*/,"").replace(/```$/,""))}catch(e){}
   const errs=out?check(out,input):["відповідь не є валідним JSON"];
@@ -386,7 +386,25 @@ $("seeIns").onclick=async()=>{
  if(pop.hidden)return;
  $("popB").innerHTML=$("out").innerHTML;$("popS").textContent=$("gSt").textContent;
 };
-{const k=store.get("pocket_groq_key"),m=store.get("pocket_groq_model");if(k){$("gKey").value=k;$("gRemember").checked=true}if(m&&[...$("gModel").options].some(o=>o.value===m))$("gModel").value=m}
+const NOT_CHAT=/whisper|tts|guard|playai|distil|orpheus|compound|prompt-guard|safeguard/i;
+const PREF=["llama-3.3-70b-versatile","openai/gpt-oss-120b","openai/gpt-oss-20b","meta-llama/llama-4-maverick-17b-128e-instruct","meta-llama/llama-4-scout-17b-16e-instruct","qwen/qwen3-32b"];
+let modelsFor="";
+async function loadModels(){
+ const key=$("gKey").value.trim();if(!key||key===modelsFor)return;modelsFor=key;
+ const sel=$("gModel"),want=store.get("pocket_groq_model")||sel.value;$("gSt").textContent="Завантажую список моделей…";
+ try{
+  const res=await fetch("https://api.groq.com/openai/v1/models",{headers:{"Authorization":"Bearer "+key}});
+  if(!res.ok)throw new Error(res.status===401?"ключ недійсний (401)":"помилка "+res.status);
+  const ids=((await res.json()).data||[]).filter(m=>m.active!==false&&!NOT_CHAT.test(m.id)).map(m=>m.id).sort((a,b)=>{const ia=PREF.indexOf(a),ib=PREF.indexOf(b);return(ia<0?99:ia)-(ib<0?99:ib)||a.localeCompare(b)});
+  if(!ids.length)throw new Error("Groq не повернув жодної текстової моделі");
+  sel.innerHTML=ids.map(id=>`<option value="${esc(id)}">${esc(id)}</option>`).join("");
+  sel.value=ids.includes(want)?want:ids[0];
+  $("gSt").textContent=`Доступно моделей: ${ids.length}. Обрано ${sel.value}.`;
+ }catch(e){modelsFor="";$("gSt").textContent="Не вдалося отримати список моделей: "+(e instanceof TypeError?"немає зв'язку з Groq":e.message)}
+}
+$("gKey").addEventListener("change",loadModels);
+$("gModel").addEventListener("change",()=>store.set("pocket_groq_model",$("gModel").value));
+{const k=store.get("pocket_groq_key");if(k){$("gKey").value=k;$("gRemember").checked=true;loadModels()}}
 $("gRemember").onchange=()=>{if(!$("gRemember").checked)store.set("pocket_groq_key",null)};
 $("pReset").onclick=()=>{delete W[cur];delete LOG[cur];render()};
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b){cur=b.id.slice(2);render();$("t-"+cur).focus()}});
