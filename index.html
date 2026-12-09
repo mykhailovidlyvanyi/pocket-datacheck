@@ -39,7 +39,7 @@ h1{font-size:clamp(32px,4.6vw,52px)}h2{font-size:24px;margin-bottom:10px}
 .tabs button{font:600 16px "Sofia Sans",sans-serif;min-height:44px;padding:8px 16px;border:2px solid var(--ink);background:transparent;color:var(--ink);border-radius:999px;cursor:pointer}
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
 .tabs button:focus-visible,.sw button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:28px;margin-top:28px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;margin-top:28px;max-width:760px}
 .col h3{font:700 14px "Sofia Sans",sans-serif;color:var(--mut);margin:0 0 8px}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
@@ -106,11 +106,8 @@ ul.plain{padding-left:18px;margin:6px 0}
 <div class="sw top"><button id="bOld" aria-pressed="false">Зараз</button><button id="bNew" aria-pressed="true">З Data Check</button></div>
 <div class="tabs" role="tablist" id="tabs"></div>
 <div class="grid">
- <div class="col"><h3>1. Вхід: що бачив застосунок на дату інсайту</h3><div class="scroll" id="inp"></div><button id="seeIns" class="see">Побачити інсайт</button></div>
- <div class="col ph"><h3>2. Вихід: екран користувача</h3>
-  <div class="phone"><div class="bar"></div>
-   <div class="ins" id="out"></div></div>
-  <p class="truth" id="truth"></p></div>
+ <div class="col"><div class="scroll" id="inp"></div><button id="seeIns" class="see">Побачити інсайт</button></div>
+ <div hidden><div class="ins" id="out"></div><p class="truth" id="truth"></p></div>
 </div>
 </div>
 <aside class="side">
@@ -124,8 +121,7 @@ ul.plain{padding-left:18px;margin:6px 0}
   <label>Ключ Groq API<input id="gKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"></label>
   <label>Модель<select id="gModel"><option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option><option value="llama-3.1-8b-instant">llama-3.1-8b-instant (швидша)</option></select></label>
   <label class="chk"><input id="gRemember" type="checkbox"> Запам'ятати ключ у цьому браузері</label>
-  <button id="gGo">Згенерувати інсайт</button>
-  <small id="gSt" class="ex">Надсилає промпт з блоку внизу в Groq і показує відповідь на телефоні. Ключ іде лише в api.groq.com і нікуди більше.</small>
+  <small id="gSt" class="ex">Ключ використовується кнопкою «Побачити інсайт». Він іде лише в api.groq.com і нікуди більше.</small>
  </div>
  <ul id="pLog"></ul>
 </details>
@@ -264,7 +260,7 @@ async function goLive(){
  if(BUSY||!LASTIN)return;BUSY=true;
  if($("gRemember").checked)store.set("pocket_groq_key",key);else store.set("pocket_groq_key",null);
  store.set("pocket_groq_model",model);
- const sk=skey(),input=LASTIN;$("gGo").disabled=true;$("gSt").textContent="Генерую…";
+ const sk=skey(),input=LASTIN;$("seeIns").disabled=true;$("gSt").textContent="Генерую…";
  const t0=performance.now();
  try{
   const res=await fetch(GROQ_URL,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
@@ -282,7 +278,7 @@ async function goLive(){
   const msg=e instanceof TypeError?"браузер не зміг звернутися до Groq (немає мережі або запит заблоковано)":e.message||"помилка";
   LIVE={key:sk,model,err:msg,raw:""};$("gSt").textContent="Не вдалося: "+msg;
  }
- BUSY=false;$("gGo").disabled=false;mode="new";if(sk===skey())render();
+ BUSY=false;$("seeIns").disabled=false;if(sk===skey())render();
 }
 function buildPrompt(r,c,ok,G,k){
  const iss=[...[...r.dup].map(id=>{const e=r.vis.find(x=>x.event_id===id);return{type:"duplicate",merchant:e.merchant,amount:+e.amount_usd,date:e.event_date,excluded_from_total:true}}),
@@ -372,7 +368,6 @@ $("pCatB").onclick=()=>{const ev=work(cur),e=ev.find(x=>x.event_id===$("pCatTx")
  const fx=ev.filter(x=>x.event_type==="category_corrected"&&x.related_id===e.event_id).pop(),now=fx?fx.corrected_category:e.category;if(now===to)return;
  e.true_category=e.true_category||DOM[e.merchant]?.[0]||now;for(const x of ev)if(x.event_type==="category_corrected"&&x.related_id===e.event_id)x.event_type="category_corrected_removed";
  e.category=to;e.inj=1;logp(`Категорія: ${e.merchant} ${f(+e.amount_usd)} записано в ${to} замість ${now}`);render()};
-$("gGo").onclick=goLive;
 const pop=$("pop");let popFrom=null;
 function placePop(){const m=document.querySelector(".main").getBoundingClientRect();pop.style.left=Math.max(0,m.left)+"px";pop.style.width=m.width+"px"}
 function openPop(){popFrom=document.activeElement;placePop();pop.hidden=false;$("popX").focus()}
@@ -382,6 +377,7 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pop.hidden)closePo
 addEventListener("resize",()=>{if(!pop.hidden)placePop()});
 $("seeIns").onclick=async()=>{
  openPop();$("popS").textContent="";
+ if(mode==="old"){$("popB").innerHTML=$("out").innerHTML;$("popS").textContent="Режим «Зараз»: інсайт без перевірки даних, як його бачать користувачі сьогодні.";return}
  if(!$("gKey").value.trim()){$("popB").innerHTML='<p>Щоб згенерувати інсайт, вставте ключ Groq API у технічній панелі справа.</p><button class="go" id="popKey">Вказати ключ</button>';
   $("popKey").onclick=()=>{closePop();$("gKey").focus()};return}
  if(BUSY){$("popB").innerHTML="<p>Інсайт уже генерується…</p>";return}
@@ -390,7 +386,6 @@ $("seeIns").onclick=async()=>{
  if(pop.hidden)return;
  $("popB").innerHTML=$("out").innerHTML;$("popS").textContent=$("gSt").textContent;
 };
-$("gKey").addEventListener("keydown",e=>{if(e.key==="Enter")goLive()});
 {const k=store.get("pocket_groq_key"),m=store.get("pocket_groq_model");if(k){$("gKey").value=k;$("gRemember").checked=true}if(m&&[...$("gModel").options].some(o=>o.value===m))$("gModel").value=m}
 $("gRemember").onchange=()=>{if(!$("gRemember").checked)store.set("pocket_groq_key",null)};
 $("pReset").onclick=()=>{delete W[cur];delete LOG[cur];render()};
