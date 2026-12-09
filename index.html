@@ -16,6 +16,19 @@
 :root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3eee9);--mut:light-dark(#5d5a57,#b3aaa2);--line:light-dark(#e4e0dc,#3a302b);--acc:#ff4a1c;--acc2:light-dark(#fff1ec,#3a1a10);--ok:light-dark(#1d6b3a,#6fd39a);--okb:light-dark(#eaf6ee,#12301e);--card:light-dark(#f6f4f2,#1d1613)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+.see{margin-top:16px;font:600 16px "Sofia Sans",sans-serif;min-height:44px;padding:10px 20px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:999px;cursor:pointer}
+.see:focus-visible,#popX:focus-visible,.pop-card button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pop{position:fixed;top:0;bottom:0;left:0;width:100%;z-index:50;display:grid;place-items:center;padding:16px}
+.pop-bg{position:absolute;inset:0;background:rgba(17,17,17,.45)}
+.pop-card{position:relative;width:min(380px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--bg);color:var(--ink);border-radius:22px;padding:14px 16px 18px;box-shadow:0 24px 64px rgba(0,0,0,.35)}
+.pop-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.pop-h b{font:800 22px "Sofia Sans Condensed",sans-serif}
+#popX{min-width:44px;min-height:44px;border:0;background:transparent;color:var(--ink);font-size:28px;line-height:1;cursor:pointer}
+#popB.ins{box-shadow:none;padding:0}
+#popS{display:block;margin-top:10px}
+.pop .go{margin-top:12px;font:600 15px "Sofia Sans",sans-serif;min-height:44px;padding:8px 16px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:999px;cursor:pointer}
+@media(prefers-reduced-motion:no-preference){.pop-card{animation:popIn .18s ease-out}@keyframes popIn{from{transform:translateY(8px) scale(.98);opacity:0}to{transform:none;opacity:1}}}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Sofia Sans",system-ui,sans-serif;overflow-x:clip}
 .band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
@@ -93,7 +106,7 @@ ul.plain{padding-left:18px;margin:6px 0}
 <div class="sw top"><button id="bOld" aria-pressed="false">Зараз</button><button id="bNew" aria-pressed="true">З Data Check</button></div>
 <div class="tabs" role="tablist" id="tabs"></div>
 <div class="grid">
- <div class="col"><h3>1. Вхід: що бачив застосунок на дату інсайту</h3><div class="scroll" id="inp"></div></div>
+ <div class="col"><h3>1. Вхід: що бачив застосунок на дату інсайту</h3><div class="scroll" id="inp"></div><button id="seeIns" class="see">Побачити інсайт</button></div>
  <div class="col ph"><h3>2. Вихід: екран користувача</h3>
   <div class="phone"><div class="bar"></div>
    <div class="ins" id="out"></div></div>
@@ -117,6 +130,14 @@ ul.plain{padding-left:18px;margin:6px 0}
  <ul id="pLog"></ul>
 </details>
 </aside>
+<div id="pop" class="pop" hidden>
+ <div class="pop-bg" id="popBg"></div>
+ <div class="pop-card" role="dialog" aria-modal="true" aria-labelledby="popT">
+  <div class="pop-h"><b id="popT">AI Insights</b><button id="popX" aria-label="Закрити">×</button></div>
+  <div id="popB" class="ins"></div>
+  <small id="popS" class="ex"></small>
+ </div>
+</div>
 </div></section>
 <section class="band" style="border-top:1px solid var(--line)"><div class="wrap lower">
  <div><h2>Промпт для генерації інсайту (модель Lite)</h2>
@@ -352,6 +373,23 @@ $("pCatB").onclick=()=>{const ev=work(cur),e=ev.find(x=>x.event_id===$("pCatTx")
  e.true_category=e.true_category||DOM[e.merchant]?.[0]||now;for(const x of ev)if(x.event_type==="category_corrected"&&x.related_id===e.event_id)x.event_type="category_corrected_removed";
  e.category=to;e.inj=1;logp(`Категорія: ${e.merchant} ${f(+e.amount_usd)} записано в ${to} замість ${now}`);render()};
 $("gGo").onclick=goLive;
+const pop=$("pop");let popFrom=null;
+function placePop(){const m=document.querySelector(".main").getBoundingClientRect();pop.style.left=Math.max(0,m.left)+"px";pop.style.width=m.width+"px"}
+function openPop(){popFrom=document.activeElement;placePop();pop.hidden=false;$("popX").focus()}
+function closePop(){pop.hidden=true;if(popFrom&&popFrom.focus)popFrom.focus()}
+$("popX").onclick=closePop;$("popBg").onclick=closePop;
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pop.hidden)closePop()});
+addEventListener("resize",()=>{if(!pop.hidden)placePop()});
+$("seeIns").onclick=async()=>{
+ openPop();$("popS").textContent="";
+ if(!$("gKey").value.trim()){$("popB").innerHTML='<p>Щоб згенерувати інсайт, вставте ключ Groq API у технічній панелі справа.</p><button class="go" id="popKey">Вказати ключ</button>';
+  $("popKey").onclick=()=>{closePop();$("gKey").focus()};return}
+ if(BUSY){$("popB").innerHTML="<p>Інсайт уже генерується…</p>";return}
+ $("popB").innerHTML='<p class="ex">Генерую інсайт через Groq…</p>';
+ await goLive();
+ if(pop.hidden)return;
+ $("popB").innerHTML=$("out").innerHTML;$("popS").textContent=$("gSt").textContent;
+};
 $("gKey").addEventListener("keydown",e=>{if(e.key==="Enter")goLive()});
 {const k=store.get("pocket_groq_key"),m=store.get("pocket_groq_model");if(k){$("gKey").value=k;$("gRemember").checked=true}if(m&&[...$("gModel").options].some(o=>o.value===m))$("gModel").value=m}
 $("gRemember").onchange=()=>{if(!$("gRemember").checked)store.set("pocket_groq_key",null)};
