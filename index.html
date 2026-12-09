@@ -69,6 +69,7 @@ ul.plain{padding-left:18px;margin:6px 0}
 .ctl select{font:16px "Sofia Sans",sans-serif;min-height:44px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:100%}
 .ctl button{font:600 15px "Sofia Sans",sans-serif;min-height:44px;padding:8px 16px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:999px;cursor:pointer}
 #pReset{background:transparent;color:var(--ink)}
+.ctl.live{border-top:1px solid #808080;padding-top:12px;margin-top:14px}.ctl.live b{flex-basis:100%;font-size:15px}.ctl input[type=password]{font:16px "Sofia Sans",sans-serif;min-height:44px;padding:6px 8px;border:1px solid #808080;border-radius:8px;background:#fff;color:#000;width:100%}.ctl label.chk{display:flex;gap:8px;align-items:center;color:#222}.ctl label.chk input{width:20px;height:20px}.ctl button:disabled{opacity:.5;cursor:default}#gSt{flex-basis:100%}
 .ctl select:focus-visible,.ctl button:focus-visible,.tech summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 #pLog{margin:6px 0 0;padding-left:18px;font-size:14px}
 .tag.k{background:var(--ink);color:var(--bg)}
@@ -106,6 +107,13 @@ ul.plain{padding-left:18px;margin:6px 0}
  <div class="ctl"><label>Збій синхронізації з дати<select id="pSync"></select></label><button id="pSyncB">Зупинити банк</button></div>
  <div class="ctl"><label>Неправильна категорія<select id="pCatTx"></select></label><label>нова категорія<select id="pCatTo"></select></label><button id="pCatB">Записати</button></div>
  <div class="ctl"><button id="pReset">Скинути до вихідних даних</button></div>
+ <div class="ctl live"><b>Жива генерація інсайту (Groq)</b>
+  <label>Ключ Groq API<input id="gKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"></label>
+  <label>Модель<select id="gModel"><option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option><option value="llama-3.1-8b-instant">llama-3.1-8b-instant (швидша)</option></select></label>
+  <label class="chk"><input id="gRemember" type="checkbox"> Запам'ятати ключ у цьому браузері</label>
+  <button id="gGo">Згенерувати інсайт</button>
+  <small id="gSt" class="ex">Надсилає промпт з блоку внизу в Groq і показує відповідь на телефоні. Ключ іде лише в api.groq.com і нікуди більше.</small>
+ </div>
  <ul id="pLog"></ul>
 </details>
 </aside>
@@ -209,6 +217,52 @@ const SYS=`Ти — модуль AI Insights у застосунку Pocket дл
 {"headline": string, "summary": string, "finding": string | null, "recurring": string | null, "comparison": string | null, "data_notice": string | null, "action": {"id": string, "label": string}}`;
 const AID={"Встановити ліміт":"set_budget","Відкласти частину на ціль":"move_to_goal","Переглянути регулярні платежі":"open_recurring","Переглянути всі витрати":"open_transactions","Перепідключити банк":"reconnect_bank","Додати витрату вручну":"add_manual","Це одна покупка":"confirm_duplicate","Це дві покупки":"reject_duplicate","Перенести":"apply_category","Залишити":"keep_category"};
 const aid=l=>AID[l]||AID[Object.keys(AID).find(x=>l.startsWith(x))]||"other";
+let LASTIN=null,LIVE=null,BUSY=false;
+const GROQ_URL="https://api.groq.com/openai/v1/chat/completions";
+const skey=()=>cur+"|"+JSON.stringify(LOG[cur]||[]);
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+function check(o,input){
+ const errs=[];if(!o||typeof o!=="object"||Array.isArray(o))return["відповідь не є JSON-об'єктом"];
+ for(const k of["headline","summary","finding","recurring","comparison","data_notice","action"])if(!(k in o))errs.push(`немає поля ${k}`);
+ if(!o.action||!input.allowed_actions.some(a=>a.id===o.action.id))errs.push(`дія ${o.action&&o.action.id||"—"} не з allowed_actions`);
+ const ok=new Set((JSON.stringify(input).match(/\d+(?:\.\d+)?/g)||[]).map(Number));ok.add(14);
+ const txt=["headline","summary","finding","recurring","comparison","data_notice"].map(k=>typeof o[k]==="string"?o[k]:"").join(" ").replace(/\d{4}-\d{2}-\d{2}/g,"");
+ for(const n of new Set(txt.match(/\d+(?:[.,]\d+)?/g)||[])){if(!ok.has(Number(n.replace(",","."))))errs.push(`число ${n} відсутнє у вхідних даних`)}
+ if(typeof o.headline==="string"&&o.headline.length>60)errs.push("headline довший за 60 символів");
+ return errs;
+}
+function liveCard(L){
+ if(L.err)return`<small>Groq · ${esc(L.model)}</small><div class="note">Не вдалося згенерувати: ${esc(L.err)}</div>`;
+ if(L.errs.length)return null;
+ const o=L.out,line=v=>typeof v==="string"&&v?`<p>${esc(v)}</p>`:"";
+ return`<small>AI Insights · згенеровано ${esc(L.model)} (Groq)</small><div class="amt" style="font-size:clamp(22px,3.4vw,30px)">${esc(o.headline)}</div>${line(o.summary)}${line(o.finding)}${line(o.recurring)}${line(o.comparison)}${typeof o.data_notice==="string"&&o.data_notice?`<div class="note ${L.status==="verified"?"g":""}">${esc(o.data_notice)}</div>`:""}${o.action&&o.action.label?`<div class="act"><span>${esc(o.action.label)}</span></div>`:""}`;
+}
+async function goLive(){
+ const key=$("gKey").value.trim(),model=$("gModel").value;
+ if(!key){$("gSt").textContent="Вставте ключ Groq (починається з gsk_).";$("gKey").focus();return}
+ if(BUSY||!LASTIN)return;BUSY=true;
+ if($("gRemember").checked)store.set("pocket_groq_key",key);else store.set("pocket_groq_key",null);
+ store.set("pocket_groq_model",model);
+ const sk=skey(),input=LASTIN;$("gGo").disabled=true;$("gSt").textContent="Генерую…";
+ const t0=performance.now();
+ try{
+  const res=await fetch(GROQ_URL,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
+   body:JSON.stringify({model,temperature:0.2,max_tokens:600,response_format:{type:"json_object"},
+    messages:[{role:"system",content:SYS},{role:"user",content:JSON.stringify(input)}]})});
+  const body=await res.json().catch(()=>null);
+  if(!res.ok){const m=body&&body.error&&body.error.message||res.statusText;throw new Error(res.status===401?"ключ недійсний (401)":res.status===429?"перевищено ліміт запитів Groq (429), спробуйте за хвилину":`помилка ${res.status}: ${m}`)}
+  const raw=body.choices&&body.choices[0]&&body.choices[0].message&&body.choices[0].message.content||"";
+  let out=null;try{out=JSON.parse(raw.trim().replace(/^```(?:json)?\s*/,"").replace(/```$/,""))}catch(e){}
+  const errs=out?check(out,input):["відповідь не є валідним JSON"];
+  const u=body.usage||{};
+  LIVE={key:sk,model,raw,out,errs,status:input.data_quality.status,ms:Math.round(performance.now()-t0),usage:u};
+  $("gSt").textContent=(errs.length?"Відповідь отримано, але вона не пройшла перевірку.":"Готово: відповідь пройшла перевірку схеми й чисел.")+(u.prompt_tokens?` ${u.prompt_tokens} вхідних і ${u.completion_tokens} вихідних токенів, ${LIVE.ms} мс.`:"");
+ }catch(e){
+  const msg=e instanceof TypeError?"браузер не зміг звернутися до Groq (немає мережі або запит заблоковано)":e.message||"помилка";
+  LIVE={key:sk,model,err:msg,raw:""};$("gSt").textContent="Не вдалося: "+msg;
+ }
+ BUSY=false;$("gGo").disabled=false;mode="new";if(sk===skey())render();
+}
 function buildPrompt(r,c,ok,G,k){
  const iss=[...[...r.dup].map(id=>{const e=r.vis.find(x=>x.event_id===id);return{type:"duplicate",merchant:e.merchant,amount:+e.amount_usd,date:e.event_date,excluded_from_total:true}}),
   ...(r.sync.length?[{type:"sync_gap",last_received:r.lastOk,flag_dates:[...new Set(r.sync.map(e=>e.event_date))]}]:[]),
@@ -220,6 +274,7 @@ function buildPrompt(r,c,ok,G,k){
   history_days:G.hist,previous_window_total:null,goal:c.user.onboarding_goal,data_quality:{status,issues:iss},allowed_actions:acts.map(l=>({id:aid(l),label:l})),locale:"uk"};
  const out=ok?{headline:`${f(r.clean)} за 14 днів`,summary:`Витрати за ${iso(r.s).slice(8)*1}–${short(r.ins.generated_date)}: ${f(r.clean)} у ${pl(G.cats,"категорії","категоріях","категоріях")}.`,finding:G.find,recurring:G.recT||null,comparison:null,data_notice:G.qual,action:{id:aid(G.act),label:G.act}}
   :{headline:status==="incomplete"?`Щонайменше ${f(r.clean)} за 14 днів`:`${f(r.clean)} за 14 днів`,summary:status==="incomplete"?`Видно щонайменше ${f(r.clean)}: частина транзакцій від банку ще не надійшла.`:`Сума вже без сумнівних операцій: ${f(r.clean)}.`,finding:null,recurring:null,comparison:null,data_notice:k.msg,action:{id:aid(k.act[0]),label:k.act[0]}};
+ LASTIN=input;
  const inTok=Math.round((SYS.length+JSON.stringify(input).length)/3.2),outTok=Math.round(JSON.stringify(out).length/3.2);
  return `── SYSTEM ──
 ${SYS}
@@ -278,9 +333,11 @@ const sumHtml=`<tr><td>${mod?"Показав би інсайт без перев
  const ok=!nd&&!ns&&!r.sync.length,G=good(r,c);
  $("out").innerHTML=old?`<small>AI Insights</small><div class="amt ${bad?"bad":""}">${f(oldAmt)}</div><p>${esc(oldTxt)}</p>${r.ins.user_feedback&&!mod?`<p class="ex">Реакція користувача: ${esc(r.ins.user_feedback)}</p>`:""}`
   :`<small>AI Insights · ${esc(label)}</small><div class="amt">${r.sync.length?"≥ ":""}${f(r.clean)}</div>${ok?`<ul class="brk">${G.rows.map(([k,v])=>`<li><span>${esc(cap(G.name(k)))}</span><span class="n">${f(v)}</span><i><b style="width:${(v/r.clean*100).toFixed(1)}%"></b></i></li>`).join("")}</ul><p>${esc(G.find)}</p>${G.recT?`<p>${esc(G.recT)}</p>`:""}${G.histT?`<p class="ex">${esc(G.histT)}</p>`:""}<div class="note g">✓ ${esc(G.qual)}</div><div class="act"><span>${esc(G.act)}</span></div>`:`<div class="note">${esc(k.msg)}</div><div class="act">${k.act.map(a=>`<span>${esc(a)}</span>`).join("")}</div>`}`;
+ const live=LIVE&&LIVE.key===skey();
+ if(!old&&live){const h=liveCard(LIVE);$("out").innerHTML=h!==null?h:`<div class="note">⚠ Відповідь ${esc(LIVE.model)} не пройшла перевірку (${esc(LIVE.errs.join("; "))}). Користувач бачить шаблонний текст без AI:</div>`+$("out").innerHTML}
  $("out").classList.add("flip");setTimeout(()=>$("out").classList.remove("flip"),200);
  $("truth").textContent=`Фактичні витрати (після повного імпорту): ${f(r.truth)}`+(gap?" · ⚠ межа правила: користувач бачить неповну суму без попередження, бо пауза банку коротша за 3 дні":mod?" · з урахуванням доданих помилок":` · ${c.user.first_renewal==="paid"?"користувач продовжив":"скасував"+(c.user.cancel_reason?" ("+c.user.cancel_reason+")":"")}`);
- $("prompt").textContent=buildPrompt(r,c,ok,G,k);
+ $("prompt").textContent=buildPrompt(r,c,ok,G,k)+(live&&LIVE.raw?`\n\n── ВІДПОВІДЬ ${LIVE.model} (Groq, наживо) ──\n${LIVE.raw}\n\nПеревірка: ${LIVE.errs.length?LIVE.errs.join("; "):"пройдено"}`:"");
  panel(r);
 }
 const logp=t=>{(LOG[cur]=LOG[cur]||[]).push(t)};
@@ -294,6 +351,10 @@ $("pCatB").onclick=()=>{const ev=work(cur),e=ev.find(x=>x.event_id===$("pCatTx")
  const fx=ev.filter(x=>x.event_type==="category_corrected"&&x.related_id===e.event_id).pop(),now=fx?fx.corrected_category:e.category;if(now===to)return;
  e.true_category=e.true_category||DOM[e.merchant]?.[0]||now;for(const x of ev)if(x.event_type==="category_corrected"&&x.related_id===e.event_id)x.event_type="category_corrected_removed";
  e.category=to;e.inj=1;logp(`Категорія: ${e.merchant} ${f(+e.amount_usd)} записано в ${to} замість ${now}`);render()};
+$("gGo").onclick=goLive;
+$("gKey").addEventListener("keydown",e=>{if(e.key==="Enter")goLive()});
+{const k=store.get("pocket_groq_key"),m=store.get("pocket_groq_model");if(k){$("gKey").value=k;$("gRemember").checked=true}if(m&&[...$("gModel").options].some(o=>o.value===m))$("gModel").value=m}
+$("gRemember").onchange=()=>{if(!$("gRemember").checked)store.set("pocket_groq_key",null)};
 $("pReset").onclick=()=>{delete W[cur];delete LOG[cur];render()};
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b){cur=b.id.slice(2);render();$("t-"+cur).focus()}});
 $("tabs").addEventListener("keydown",e=>{if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft")return;const i=ord.indexOf(cur)+(e.key==="ArrowRight"?1:-1);cur=ord[(i+4)%4];render();$("t-"+cur).focus()});
