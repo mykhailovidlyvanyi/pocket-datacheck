@@ -254,6 +254,12 @@ function liveCard(L){
  const o=L.out,line=v=>typeof v==="string"&&v?`<p>${esc(v)}</p>`:"";
  return`<small>AI Insights · згенеровано ${esc(L.model)} (Groq)</small><div class="amt" style="font-size:clamp(22px,3.4vw,30px)">${esc(o.headline)}</div>${line(o.summary)}${line(o.finding)}${line(o.recurring)}${line(o.comparison)}${typeof o.data_notice==="string"&&o.data_notice?`<div class="note ${L.status==="verified"?"g":""}">${esc(o.data_notice)}</div>`:""}${o.action&&o.action.label?`<div class="act"><span>${esc(o.action.label)}</span></div>`:""}`;
 }
+function pickJSON(s){
+ if(typeof s!=="string")return null;
+ s=s.replace(/<think>[\s\S]*?<\/think>/gi,"").replace(/```(?:json)?/gi,"").trim();
+ const a=s.indexOf("{"),b=s.lastIndexOf("}");if(a<0||b<=a)return null;
+ try{const o=JSON.parse(s.slice(a,b+1));return o&&typeof o==="object"&&!Array.isArray(o)?o:null}catch(e){return null}
+}
 async function goLive(){
  const key=$("gKey").value.trim(),model=$("gModel").value;
  if(!key){$("gSt").textContent="Вставте ключ Groq (починається з gsk_).";$("gKey").focus();return}
@@ -263,17 +269,25 @@ async function goLive(){
  const sk=skey(),input=LASTIN;$("seeIns").disabled=true;$("gSt").textContent="Генерую…";
  const t0=performance.now();
  try{
-  const res=await fetch(GROQ_URL,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
-   body:JSON.stringify({model,temperature:0.2,max_tokens:600,response_format:{type:"json_object"},
-    messages:[{role:"system",content:SYS},{role:"user",content:JSON.stringify(input)}]})});
-  const body=await res.json().catch(()=>null);
-  if(!res.ok){const m=body&&body.error&&body.error.message||res.statusText;throw new Error(res.status===401?"ключ недійсний (401)":res.status===429?"перевищено ліміт запитів Groq (429), спробуйте за хвилину":res.status===404?`модель ${model} недоступна для вашого ключа — оберіть іншу в технічній панелі`:`помилка ${res.status}: ${m}`)}
-  const raw=body.choices&&body.choices[0]&&body.choices[0].message&&body.choices[0].message.content||"";
-  let out=null;try{out=JSON.parse(raw.trim().replace(/^```(?:json)?\s*/,"").replace(/```$/,""))}catch(e){}
+  const call=async strict=>{
+   const res=await fetch(GROQ_URL,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
+    body:JSON.stringify(Object.assign({model,temperature:0.2,max_tokens:2048,
+     messages:[{role:"system",content:SYS},{role:"user",content:JSON.stringify(input)+(strict?"":"\n\nПоверни лише один JSON-об'єкт за схемою, без пояснень і без розмітки.")}]},strict?{response_format:{type:"json_object"}}:{}))});
+   return{res,body:await res.json().catch(()=>null)};
+  };
+  const fail=(res,body)=>{const m=body&&body.error&&body.error.message||res.statusText;return new Error(res.status===401?"ключ недійсний (401)":res.status===429?"перевищено ліміт запитів Groq (429), спробуйте за хвилину":res.status===404?`модель ${model} недоступна для вашого ключа — оберіть іншу в технічній панелі`:`помилка ${res.status}: ${m}`)};
+  let {res,body}=await call(true),raw="",out=null,note="";
+  if(res.ok)raw=body.choices&&body.choices[0]&&body.choices[0].message&&body.choices[0].message.content||"";
+  else if(res.status===400&&body&&body.error&&(body.error.failed_generation||/json/i.test(body.error.message||""))){
+   raw=body.error.failed_generation||"";out=pickJSON(raw);
+   if(!out){({res,body}=await call(false));if(!res.ok)throw fail(res,body);raw=body.choices&&body.choices[0]&&body.choices[0].message&&body.choices[0].message.content||"";note=" (повторний запит без JSON-режиму)"}
+   else note=" (JSON дістано з відхиленої відповіді)";
+  }else throw fail(res,body);
+  if(!out)out=pickJSON(raw);
   const errs=out?check(out,input):["відповідь не є валідним JSON"];
-  const u=body.usage||{};
+  const u=body&&body.usage||{};
   LIVE={key:sk,model,raw,out,errs,status:input.data_quality.status,ms:Math.round(performance.now()-t0),usage:u};
-  $("gSt").textContent=(errs.length?"Відповідь отримано, але вона не пройшла перевірку.":"Готово: відповідь пройшла перевірку схеми й чисел.")+(u.prompt_tokens?` ${u.prompt_tokens} вхідних і ${u.completion_tokens} вихідних токенів, ${LIVE.ms} мс.`:"");
+  $("gSt").textContent=(errs.length?"Відповідь отримано, але вона не пройшла перевірку.":"Готово: відповідь пройшла перевірку схеми й чисел.")+note+(u.prompt_tokens?` ${u.prompt_tokens} вхідних і ${u.completion_tokens} вихідних токенів, ${LIVE.ms} мс.`:"");
  }catch(e){
   const msg=e instanceof TypeError?"браузер не зміг звернутися до Groq (немає мережі або запит заблоковано)":e.message||"помилка";
   LIVE={key:sk,model,err:msg,raw:""};$("gSt").textContent="Не вдалося: "+msg;
